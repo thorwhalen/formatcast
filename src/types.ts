@@ -138,7 +138,7 @@ export interface DecodeOptions extends Hints {
 export interface EncodeOptions {
   /** Target format (required). */
   format: FormatSpec;
-  /** The value's kind. Default: the kind `decode` of the target format ends at, following container formats. */
+  /** The value's kind. Default: the kind `decode` of the target format ends at, following container formats, or the format's own kind when nothing leads back from there. */
   from?: Kind;
   context?: unknown;
 }

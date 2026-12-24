@@ -215,7 +215,7 @@ export function createRegistry(options: RegistryOptions = {}): Registry {
           from: kind, to: f.id, cost, format: f.id, op: 'encode', params,
           run: async (value, p, ctx) => {
             const { encode } = await codecOf(f);
-            if (!encode) throw deadEnd(edge, `Format '${f.id}' cannot encode (its module exports no encode; declare encodes: false)`);
+            if (!encode) throw deadEnd(edge, `Format '${f.id}' cannot encode (its module exports no encode; declare encodes: false, or pass `from`)`);
             return encode(value, p, ctx);
           },
         };
