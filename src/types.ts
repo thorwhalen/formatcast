@@ -42,7 +42,7 @@ export type MagicBytes = string | ArrayLike<number>;
 export type Magic = MagicBytes | { offset?: number; bytes: MagicBytes };
 
 export interface FormatDef {
-  /** Unique id; registering the same id again replaces the earlier definition. */
+  /** Unique id; registering the same id again merges into the earlier definition (see `replace`). Specs may name it in any case. */
   id: string;
   /** The kind `decode` produces and `encode` consumes. Default `'data'`. */
   kind?: Kind;
@@ -62,9 +62,9 @@ export interface FormatDef {
   extends?: string;
   decode?: Decoder;
   encode?: Encoder;
-  /** With `load`: set false when the module has no `decode`, so no route counts on it. Default true. */
+  /** Set false when a `load`ed module has no `decode`, so no route counts on it, or to drop that direction of an inherited or already registered codec. Default true. */
   decodes?: boolean;
-  /** With `load`: set false when the module has no `encode`, so no route counts on it. Default true. */
+  /** The same for `encode`: `{ id: 'csv', encodes: false }` makes the registered `csv` read-only. */
   encodes?: boolean;
   /** When this id is already registered: true replaces the old definition; by default the new fields are merged into it (a new codec replaces the old codec as a whole). */
   replace?: boolean;
@@ -138,7 +138,7 @@ export interface DecodeOptions extends Hints {
 export interface EncodeOptions {
   /** Target format (required). */
   format: FormatSpec;
-  /** The value's kind. Default: the target format's kind. */
+  /** The value's kind. Default: the kind `decode` of the target format ends at, following container formats. */
   from?: Kind;
   context?: unknown;
 }

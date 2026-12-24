@@ -7,6 +7,7 @@
  */
 import { FormatcastError } from '../errors.js';
 import type { Pack, Params } from '../types.js';
+import { numeric } from './params.js';
 
 function _array(value: unknown, format: string): unknown[] {
   if (!Array.isArray(value)) throw new FormatcastError('BAD_INPUT', `${format} encodes an array (one item per line), got ${typeof value}`);
@@ -41,9 +42,6 @@ function _isJsonContainer(line: string): boolean {
 /** A whole line that is a TOML key/value pair whose value is a TOML value (so `bpm=100 C4 D4` is not one). */
 const _TOML_PAIR = /^\s*[\w"'.-]+\s*=\s*("[^"]*"|'[^']*'|[+-]?(\d[\d_]*(\.\d+)?([eE][+-]?\d+)?|inf|nan)|true|false|\d{4}-\d{2}-\d{2}[\dT:.Z+ -]*|[[{].*)\s*(#.*)?$/m;
 
-/** An `indent` param from a spec string arrives as text: digits mean spaces, anything else is the indent string. */
-const _indent = (v: unknown) => (typeof v === 'string' && /^\d+$/.test(v) ? Number(v) : (v as number | string | undefined));
-
 export const textPack: Pack = {
   name: 'text',
   formats: [
@@ -55,7 +53,8 @@ export const textPack: Pack = {
       params: { indent: 2 },
       sniff: (_, text) => (/^\s*(\{|\[\s*([[\]{"\d-]|true|false|null))/.test(text ?? '') ? 0.6 : 0),
       decode: (text: string) => JSON.parse(text),
-      encode: (value, p: Params) => JSON.stringify(value, null, _indent(p.indent)),
+      // `indent`: a number of spaces, or the indent string itself
+      encode: (value, p: Params) => JSON.stringify(value, null, numeric(p.indent as number | string | undefined)),
     },
     {
       id: 'ndjson',

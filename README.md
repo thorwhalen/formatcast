@@ -47,7 +47,7 @@ await decode(text, { format: { id: 'csv', delimiter: '|' } });
 await encode(data, { format: 'json;indent=0' });
 ```
 
-An explicit format always wins over detection. A bare key (`csv;strict`) means `true`, unquoted `true` and `false` are booleans, and every other value is passed to the codec as a string. Parameters on a MIME type hint (`text/csv; charset=iso-8859-1`) apply to the format that MIME type names.
+An explicit format always wins over detection. Names match in any case (`CSV`, `MusicXML`). A bare key (`csv;strict`) means `true`, unquoted `true` and `false` are booleans, and every other value is passed to the codec as a string. Parameters on a MIME type hint (`text/csv; charset=iso-8859-1`) apply to the format that MIME type names.
 
 ## Detection
 
@@ -108,7 +108,7 @@ A format definition:
 | `params` | default parameters, overridden by the request's |
 | `decode`, `encode` | inline codec functions `(value, params, ctx)` |
 | `load` | lazy codec: `() => import(...)` of a module exporting `decode` and/or `encode`; called once, on first use |
-| `decodes`, `encodes` | with `load`: set `false` for a direction the module does not provide, so no route counts on it (default: both; if a loaded module lacks one anyway, that edge is retired and the request is routed once more without it) |
+| `decodes`, `encodes` | set `false` for a direction a `load`ed module does not provide, so no route counts on it, or to drop that direction of an inherited or already registered codec (`{ id: 'csv', encodes: false }` is a read-only `csv`) (default: both; if a loaded module lacks one anyway, that edge is retired and the request is routed once more without it) |
 | `requires` | npm packages `load` needs; when one of them is not installed, the error says what to `npm install` |
 | `extends` | another format's id: inherit its codec, kind and params (`tsv` is `csv` with a tab) |
 | `cost` | route cost of this format's edges (default 1) |
@@ -129,7 +129,7 @@ plan.format; plan.route; await plan.run();
 
 Format parameters apply to the step that runs that format's codec: the source format's to the first decode, the target's to the final encode; intermediate formats use their defaults.
 
-`decode` without `to` decodes to the format's kind, following through container formats (an `mxl` file ends as a song, not as MusicXML text). `decode(value, { format: 'data', to: 'song' })` runs a route from an in-memory value.
+`decode` without `to` decodes to the format's kind, following through container formats (an `mxl` file ends as a song, not as MusicXML text). `encode` starts from that same kind, so what was decoded encodes back into the container; pass `from` when the value is something else (`from: 'musicxml'` for MusicXML text). `decode(value, { format: 'data', to: 'song' })` runs a route from an in-memory value.
 
 ## Loading
 
@@ -141,7 +141,7 @@ Everything throws a `FormatcastError` with a `code`: `NO_FORMAT` (nothing detect
 
 ## CSV parameters
 
-`delimiter` (`,`, any non-empty string), `quote` (`"`), `header` (`true`: rows are objects keyed by the first row; `false` or RFC 4180's `absent`: rows are arrays), `strict` (`true`: an unterminated quote or a row with more fields than the header is an error, not silently lost data), `newline` (`\n`, for encoding), `columns` (encoding: the column order). Values decode as strings; objects encode as JSON.
+`delimiter` (`,`, any non-empty string), `quote` (`"`), `header` (`true`: rows are objects keyed by the first row; `false` or RFC 4180's `absent`: rows are arrays), `strict` (`true`: an unterminated quote, a row with more fields than the header, or a column name used twice is an error, not silently lost data), `newline` (`\n`, for encoding), `columns` (encoding: the column order, a list or comma-separated text). Values decode as strings; objects encode as JSON.
 
 ## Design
 

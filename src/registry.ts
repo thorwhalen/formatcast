@@ -12,7 +12,7 @@ import { DEFAULT_HEAD_SIZE, DEFAULT_WEIGHTS, rank } from './detect.js';
 import { errorMessage, FormatcastError, isMissingModuleError, type Attempt } from './errors.js';
 import { essenceOf, isInput, readSource, toBytes, toText, type Source } from './input.js';
 import { cheapestRoute } from './route.js';
-import { parseSpec } from './spec.js';
+import { parseSpec, parseSpecAsWritten } from './spec.js';
 import { textPack } from './text/index.js';
 import type {
   Candidate,
@@ -89,7 +89,21 @@ interface Target {
 
 /** Evidence that names the format outright; fallback never leaves it behind (see `decodeWithInfo`). */
 const _HARD_EVIDENCE = ['explicit', 'magic', 'extension', 'mime'] as const;
-const _CODEC_FIELDS = ['decode', 'encode', 'load', 'decodes', 'encodes', 'requires'] as const;
+/** What makes up a codec: the functions (or their loader), and what is said about them. */
+const _CODEC_SOURCES = ['decode', 'encode', 'load'] as const;
+const _CODEC_FIELDS = [..._CODEC_SOURCES, 'decodes', 'encodes', 'requires'] as const;
+
+/**
+ * The codec `f` takes over from `base`: none when it brings its own (a codec replaces a codec as a
+ * whole), else all of it, without the function of a direction `f` rules out.
+ */
+function _inheritedCodec(f: FormatDef, base: FormatDef): Partial<FormatDef> {
+  if (_CODEC_SOURCES.some((k) => f[k] !== undefined)) return {};
+  const codec: Partial<FormatDef> = Object.fromEntries(_CODEC_FIELDS.filter((k) => base[k] !== undefined).map((k) => [k, base[k]]));
+  if (f.decodes === false) delete codec.decode;
+  if (f.encodes === false) delete codec.encode;
+  return codec;
+}
 
 export function createRegistry(options: RegistryOptions = {}): Registry {
   const { packs = [], builtins = true, preload: preloadIds = [], headSize = DEFAULT_HEAD_SIZE, defaultKind = 'data' } = options;
@@ -112,15 +126,14 @@ export function createRegistry(options: RegistryOptions = {}): Registry {
     const baseRaw = from.get(f.extends);
     if (!baseRaw) throw new FormatcastError('NO_FORMAT', `Format '${f.id}' extends unknown format '${f.extends}'`);
     const base = resolveAlias(baseRaw, from, seen);
-    const codec = _CODEC_FIELDS.some((k) => f[k] !== undefined) ? {} : Object.fromEntries(_CODEC_FIELDS.map((k) => [k, base[k]]));
-    return { kind: base.kind, binary: base.binary, cost: base.cost, ...codec, ...f, params: { ...base.params, ...f.params } };
+    return { kind: base.kind, binary: base.binary, cost: base.cost, ..._inheritedCodec(f, base), ...f, params: { ...base.params, ...f.params } };
   }
 
-  /** A later definition of an id refines the earlier one; a codec replaces the codec as a whole. */
+  /** A later definition of an id refines the earlier one. */
   function merge(old: FormatDef | undefined, f: FormatDef): FormatDef {
     if (!old || f.replace) return f;
-    const base = _CODEC_FIELDS.some((k) => f[k] !== undefined) ? Object.fromEntries(Object.entries(old).filter(([k]) => !(_CODEC_FIELDS as readonly string[]).includes(k))) : old;
-    return { ...base, ...f, params: { ...old.params, ...f.params } } as FormatDef;
+    const rest = Object.fromEntries(Object.entries(old).filter(([k]) => !(_CODEC_FIELDS as readonly string[]).includes(k)));
+    return { ...rest, ..._inheritedCodec(f, old), ...f, params: { ...old.params, ...f.params } } as FormatDef;
   }
 
   async function loadOnce<M>(load: () => Promise<M>, label: string, requires: string[] | undefined): Promise<M> {
@@ -246,12 +259,17 @@ export function createRegistry(options: RegistryOptions = {}): Registry {
   /** Formats of the latest pack first (a consumer's format wins ties over a built-in one); within a pack, the pack's own order. */
   const byPrecedence = () => [...effective.values()].sort((a, b) => order.get(b.id)! - order.get(a.id)!);
 
-  /** A spec name to a target: a format id, then a kind, then an extension, then a MIME type. */
+  /** A spec name to a target: a format id, then a kind (as written, then ignoring case), then an extension, then a MIME type. */
   function target(spec: FormatSpec): Target {
-    const { name, params } = parseSpec(spec);
+    const { name: written, params } = parseSpecAsWritten(spec);
+    const name = written.toLowerCase();
     const asFormat = (id: string): Target => ({ kind: id, format: id, params: { ...effective.get(id)!.params, ...params } });
-    if (effective.has(name)) return asFormat(name);
-    if (nodes.has(name)) return { kind: name, params };
+    if (effective.has(written)) return asFormat(written);
+    if (nodes.has(written)) return { kind: written, params };
+    const id = byPrecedence().find((f) => f.id.toLowerCase() === name)?.id;
+    if (id !== undefined) return asFormat(id);
+    const kind = [...nodes].find((k) => k.toLowerCase() === name);
+    if (kind !== undefined) return { kind, params };
     const ext = name.startsWith('.') ? name.slice(1) : name;
     const mime = essenceOf(name);
     const f = byPrecedence().find((f) => f.extensions?.includes(ext) || (name.includes('/') && f.mimeTypes?.includes(mime)));
@@ -411,7 +429,8 @@ export function createRegistry(options: RegistryOptions = {}): Registry {
     decodeWithInfo,
     async encode<T>(value: unknown, options: EncodeOptions): Promise<T> {
       const goal = target(options.format);
-      const from = options.from ?? (goal.format ? (effective.get(goal.format)!.kind ?? defaultKind) : defaultKind);
+      // Where `decode` of this format ends, through its containers: what was decoded encodes back.
+      const from = options.from ?? (goal.format ? finalKind(goal.format) : defaultKind);
       return rerouting(async () => (await runRoute(routeOrThrow(from, goal), value, { target: goal }, { context: options.context })) as T);
     },
     async convert<T>(input: Input, options: ConvertOptions): Promise<T> {

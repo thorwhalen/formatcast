@@ -256,3 +256,111 @@ describe('packs, routes and lazy codecs', () => {
     expect(isMissingModuleError(new Error('Failed to resolve module specifier "midi/sub"'), 'midi')).toBe(true);
   });
 });
+
+describe('names, in any case', () => {
+  const pack = definePack({
+    formats: [
+      { id: 'MusicXML', extensions: ['musicxml'], mimeTypes: ['application/vnd.recordare.musicxml'], kind: 'songSpec', decode: (t: string) => ({ t }), encode: (v: { t: string }) => v.t },
+    ],
+  });
+
+  it('finds a format or a kind registered with capitals, however it is written', async () => {
+    const reg = createRegistry({ packs: [pack], preload: ['MusicXML'] });
+    await reg.ready;
+    expect(await reg.decode('x', { filename: 'a.musicxml' })).toEqual({ t: 'x' });
+    for (const format of ['MusicXML', 'musicxml', 'MUSICXML', { id: 'MusicXML' }, 'application/vnd.recordare.musicxml'])
+      expect(await reg.decode('x', { format, to: 'songSpec' })).toEqual({ t: 'x' });
+    expect(await reg.decode('x', { format: 'musicxml', to: 'songspec' })).toEqual({ t: 'x' });
+    expect(await reg.encode({ t: 'y' }, { format: 'musicxml' })).toBe('y');
+    expect((await reg.decodeWithInfo('x', { format: 'musicxml' })).format).toBe('MusicXML');
+    expect(reg.route('MusicXML', 'songSpec')!.map((s) => s.op)).toEqual(['decode']);
+  });
+
+  it('prefers the name as written when two differ only in case', async () => {
+    const reg = createRegistry({ packs: [{ formats: [{ id: 'Song', extensions: ['s'], kind: 'song', decode: (t: string) => ({ t }) }] }] });
+    expect(await reg.decode('x', { filename: 'a.s', to: 'song' })).toEqual({ t: 'x' });
+    expect(await reg.decode('x', { format: 'Song' })).toEqual({ t: 'x' });
+  });
+});
+
+describe('a direction ruled out keeps the rest of the codec', () => {
+  it('makes a registered format, or an alias of it, read-only or write-only', async () => {
+    const reg = createRegistry({
+      packs: [{
+        formats: [
+          { id: 'csv', encodes: false },
+          { id: 'psv', extends: 'csv', params: { delimiter: '|' } }, // inherits the read-only codec
+          { id: 'json', encodes: false }, // inline functions, not a loaded module
+          { id: 'json-out', extends: 'yaml', decodes: false },
+        ],
+      }],
+    });
+    expect(await reg.decode('a\n1\n', { format: 'csv' })).toEqual([{ a: '1' }]);
+    expect(await reg.decode('a|b\n1|2\n', { format: 'psv' })).toEqual([{ a: '1', b: '2' }]);
+    expect(await reg.decode('[1]', { format: 'json' })).toEqual([1]);
+    expect(await reg.encode({ a: 1 }, { format: 'json-out' })).toBe('a: 1\n');
+    for (const format of ['csv', 'psv', 'json']) await expect(reg.encode([{ a: 1 }], { format })).rejects.toMatchObject({ code: 'NO_ROUTE' });
+    await expect(reg.decode('a: 1', { format: 'json-out' })).rejects.toMatchObject({ code: 'NO_ROUTE' });
+  });
+
+  it('a new codec still replaces the old one as a whole', async () => {
+    const reg = createRegistry({ packs: [{ formats: [{ id: 'csv', decode: () => 'mine' }] }] });
+    expect(await reg.decode('a\n', { format: 'csv' })).toBe('mine');
+    await expect(reg.encode([{ a: 1 }], { format: 'csv' })).rejects.toMatchObject({ code: 'NO_ROUTE' });
+  });
+});
+
+describe('encode starts where decode ends', () => {
+  it('writes what was decoded from a container back into it', async () => {
+    const reg = createRegistry({
+      packs: [{
+        formats: [
+          { id: 'zipped', kind: 'score', decode: (t: string) => t.slice(1), encode: (t: string) => `Z${t}` },
+          { id: 'score', kind: 'song', decode: (t: string) => ({ notes: t.split(' ') }), encode: (v: { notes: string[] }) => v.notes.join(' ') },
+        ],
+      }],
+    });
+    const song = await reg.decode('ZC D', { format: 'zipped' });
+    expect(song).toEqual({ notes: ['C', 'D'] });
+    expect(await reg.encode(song, { format: 'zipped' })).toBe('ZC D');
+    expect(await reg.encode('C D', { format: 'zipped', from: 'score' })).toBe('ZC D');
+  });
+});
+
+describe('text codec params and CSV edges', () => {
+  it('keeps every row of a one-column table with an empty cell', async () => {
+    const rows = [{ a: 'x' }, { a: '' }, { a: null }, { a: 'y' }];
+    const text = (await encode(rows, { format: 'csv' })) as string;
+    expect(text).toBe('a\nx\n""\n""\ny\n');
+    expect(await decode(text, { format: 'csv' })).toEqual([{ a: 'x' }, { a: '' }, { a: '' }, { a: 'y' }]);
+    expect(await encode([['']], { format: "csv;quote='" })).toBe("''\n");
+    expect(await encode([['', '']], { format: 'csv' })).toBe(',\n');
+  });
+
+  it('reads numbers in YAML options given as text, and leaves the others as text', async () => {
+    const value = { a: { b: 1 } };
+    expect(await encode(value, { format: 'yaml;indent=4' })).toBe('a:\n    b: 1\n');
+    expect(await encode(value, { format: { id: 'yaml', indent: 4 } })).toBe('a:\n    b: 1\n');
+    const long = { a: Array.from({ length: 40 }, () => 'word').join(' ') };
+    expect(((await encode(long, { format: 'yaml;lineWidth=0' })) as string).trim().split('\n')).toHaveLength(1);
+    expect(await encode({ a: null }, { format: 'yaml;nullStr=0' })).toBe('a: 0\n');
+    expect(await encode({ a: 1 }, { format: 'json;indent=" "' })).toBe('{\n "a": 1\n}');
+  });
+
+  it('takes the CSV columns as text', async () => {
+    const rows = [{ a: 1, b: 2, 'c,d': 3 }];
+    expect(await encode(rows, { format: 'csv;columns=b' })).toBe('b\n2\n');
+    expect(await encode(rows, { format: 'csv;columns="b,a"' })).toBe('b,a\n2,1\n');
+    expect(await encode(rows, { format: { id: 'tsv', columns: '"c,d",a' } })).toBe('c,d\ta\n3\t1\n');
+    expect(await encode(rows, { format: { id: 'csv', columns: ['b'] } })).toBe('b\n2\n');
+    for (const columns of ['', true, 3]) await expect(encode(rows, { format: { id: 'csv', columns } })).rejects.toMatchObject({ code: 'BAD_INPUT' });
+  });
+
+  it('refuses a column name used twice, unless strict=false or nothing is lost', async () => {
+    await expect(decode('a,b,a\n1,2,3\n', { format: 'csv' })).rejects.toThrow(/more than one column "a"/);
+    expect(await decode('a,b,a\n1,2,3\n', { format: 'csv;strict=false' })).toEqual([{ a: '3', b: '2' }]);
+    expect(await decode('a,b,a\n1,2,3\n', { format: 'csv;header=false' })).toEqual([['a', 'b', 'a'], ['1', '2', '3']]);
+    expect(await decode('a,,\n1,,\n', { format: 'csv' })).toEqual([{ a: '1', '': '' }]); // trailing delimiters are not data
+    await expect(decode('a,,\n1,x,\n', { format: 'csv' })).rejects.toMatchObject({ code: 'BAD_INPUT' });
+  });
+});

@@ -3,10 +3,11 @@
  *
  * Params: `delimiter` (default `,`, any non-empty string), `quote` (`"`, one character),
  * `header` (true: rows are objects keyed by the first row; false: rows are arrays; RFC 4180's
- * `present`/`absent` are accepted too), `strict` (true: an unterminated quote, or a row with more
- * non-empty fields than the header, is an error rather than silently lost data), `newline` (written between
- * rows, `\n`), `columns` (encode: the column order; default every key in order of first
- * appearance). Values are decoded as strings; objects are encoded as JSON.
+ * `present`/`absent` are accepted too), `strict` (true: an unterminated quote, a row with more
+ * non-empty fields than the header, or a column name used twice is an error rather than silently
+ * lost data), `newline` (written between rows, `\n`), `columns` (encode: the column order, a list or
+ * comma-separated text; default every key in order of first appearance). Values are decoded as
+ * strings; objects are encoded as JSON.
  */
 import { FormatcastError } from '../errors.js';
 import type { Params } from '../types.js';
@@ -69,11 +70,26 @@ export function parseRows(text: string, { delimiter = ',', quote = '"', strict =
   return rows;
 }
 
+/** The `columns` param: a list, or (from a spec string) one comma-separated row, where a name may be quoted. */
+function _columns(columns: unknown): string[] | undefined {
+  if (columns === undefined) return undefined;
+  const names = typeof columns === 'string' ? parseRows(columns)[0] : columns;
+  if (!Array.isArray(names)) throw new FormatcastError('BAD_INPUT', `csv: columns must be a list of names or comma-separated text, got ${JSON.stringify(columns)}`);
+  return names;
+}
+
 export function decode(text: string, p: Params): string[][] | Record<string, string>[] {
   const o = _options(p);
   const rows = parseRows(text, o);
   if (!o.header) return rows;
   const [names = [], ...body] = rows;
+  // Only the last of two columns with one name is kept. Unnamed ones (trailing delimiters) matter only if they hold something.
+  const dropped = names.findIndex((n, j) => names.lastIndexOf(n) !== j && (n !== '' || body.some((r) => (r[j] ?? '') !== '')));
+  if (o.strict && dropped >= 0)
+    throw new FormatcastError(
+      'BAD_INPUT',
+      `csv: the header names more than one column ${JSON.stringify(names[dropped])} (pass strict=false to keep the last one, or header=false for rows as arrays)`,
+    );
   return body.map((r, k) => {
     if (o.strict && r.slice(names.length).some((v) => v !== ''))
       throw new FormatcastError('BAD_INPUT', `csv: row ${k + 2} has ${r.length} fields but the header has ${names.length} (pass strict=false to drop the extra ones)`);
@@ -90,11 +106,12 @@ export function encode(value: unknown, p: Params): string {
     const s = v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v);
     return s.includes(delimiter) || s.includes(quote) || /[\r\n]/.test(s) ? quote + s.split(quote).join(quote + quote) + quote : s;
   };
-  const line = (r: unknown[]) => r.map(cell).join(delimiter);
+  // A lone empty field is quoted: as a blank line, the row would be skipped when read back.
+  const line = (r: unknown[]) => r.map(cell).join(delimiter) || (r.length ? quote + quote : '');
   if (!value.length) return '';
   if (Array.isArray(value[0])) return (value as unknown[][]).map(line).join(newline) + newline;
   const records = value as Record<string, unknown>[];
-  const columns = (p.columns as string[] | undefined) ?? [...new Set(records.flatMap((r) => Object.keys(r)))];
+  const columns = _columns(p.columns) ?? [...new Set(records.flatMap((r) => Object.keys(r)))];
   const rows = records.map((r) => line(columns.map((c) => r[c])));
   return (header ? [line(columns), ...rows] : rows).join(newline) + newline;
 }
