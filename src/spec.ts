@@ -59,10 +59,11 @@ function _value(raw: string): unknown {
   return v === 'true' ? true : v === 'false' ? false : v;
 }
 
-export function parseSpec(spec: FormatSpec): ParsedSpec {
+/** `parseSpec` with the name as written: the registry prefers an exact match to one that ignores case. */
+export function parseSpecAsWritten(spec: FormatSpec): ParsedSpec {
   if (typeof spec !== 'string') {
     const { id, ...params } = spec;
-    return { name: id.toLowerCase(), params };
+    return { name: id, params };
   }
   const [name, ...rest] = _segments(spec);
   const params: Params = {};
@@ -71,5 +72,10 @@ export function parseSpec(spec: FormatSpec): ParsedSpec {
     const key = (eq < 0 ? seg : seg.slice(0, eq)).trim();
     if (key) params[key] = eq < 0 ? true : _value(seg.slice(eq + 1));
   }
-  return { name: name.trim().toLowerCase(), params };
+  return { name: name.trim(), params };
+}
+
+export function parseSpec(spec: FormatSpec): ParsedSpec {
+  const { name, params } = parseSpecAsWritten(spec);
+  return { name: name.toLowerCase(), params };
 }

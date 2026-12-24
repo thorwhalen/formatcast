@@ -25,6 +25,13 @@ export class FormatcastError extends Error {
   }
 }
 
+/** A mark that survives a codec bundled apart from the registry, where `instanceof` would not. */
+const _FINAL = Symbol.for('formatcast.final');
+
+/** Say of `error` that the input was read, and refused because data would be lost: detection must not try a weaker candidate instead. */
+export const asFinal = <E extends Error>(error: E): E => Object.defineProperty(error, _FINAL, { value: true });
+export const isFinal = (error: unknown): boolean => error instanceof Error && _FINAL in error;
+
 /** Whether an import failure says that package `pkg` (or a subpath of it) is not installed. */
 export function isMissingModuleError(error: unknown, pkg: string): boolean {
   const e = error as { code?: string; message?: string } | undefined;
