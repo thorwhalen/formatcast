@@ -47,7 +47,7 @@ await decode(text, { format: { id: 'csv', delimiter: '|' } });
 await encode(data, { format: 'json;indent=0' });
 ```
 
-An explicit format always wins over detection. Names match in any case (`CSV`, `MusicXML`). A bare key (`csv;strict`) means `true`, unquoted `true` and `false` are booleans, and every other value is passed to the codec as a string. Parameters on a MIME type hint (`text/csv; charset=iso-8859-1`) apply to the format that MIME type names.
+An explicit format always wins over detection. Names match in any case (`CSV`, `MusicXML`); a name as written goes first, when two differ only in case. A bare key (`csv;strict`) means `true`, unquoted `true` and `false` are booleans, and every other value is passed to the codec as a string. Parameters on a MIME type hint (`text/csv; charset=iso-8859-1`) apply to the format that MIME type names.
 
 ## Detection
 
@@ -129,7 +129,7 @@ plan.format; plan.route; await plan.run();
 
 Format parameters apply to the step that runs that format's codec: the source format's to the first decode, the target's to the final encode; intermediate formats use their defaults.
 
-`decode` without `to` decodes to the format's kind, following through container formats (an `mxl` file ends as a song, not as MusicXML text). `encode` starts from that same kind, so what was decoded encodes back into the container; pass `from` when the value is something else (`from: 'musicxml'` for MusicXML text). `decode(value, { format: 'data', to: 'song' })` runs a route from an in-memory value.
+`decode` without `to` decodes to the format's kind, following through container formats (an `mxl` file ends as a song, not as MusicXML text). `encode` starts from that same kind, so what was decoded encodes back into the container (from the format's own kind when the inner format is read-only); pass `from` when the value is something else (`from: 'musicxml'` for MusicXML text). `decode(value, { format: 'data', to: 'song' })` runs a route from an in-memory value.
 
 ## Loading
 

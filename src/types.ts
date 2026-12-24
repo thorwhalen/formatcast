@@ -42,7 +42,7 @@ export type MagicBytes = string | ArrayLike<number>;
 export type Magic = MagicBytes | { offset?: number; bytes: MagicBytes };
 
 export interface FormatDef {
-  /** Unique id; registering the same id again merges into the earlier definition (see `replace`). Specs may name it in any case. */
+  /** Unique id; registering the same id again merges into the earlier definition (see `replace`). Here, in `extends` and in `kind`, names are exact; a spec may write them in any case. */
   id: string;
   /** The kind `decode` produces and `encode` consumes. Default `'data'`. */
   kind?: Kind;

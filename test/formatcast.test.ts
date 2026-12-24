@@ -276,6 +276,18 @@ describe('names, in any case', () => {
     expect(reg.route('MusicXML', 'songSpec')!.map((s) => s.op)).toEqual(['decode']);
   });
 
+  it('takes an extension or a MIME type before a kind that differs in case', async () => {
+    const reg = createRegistry({ packs: [{ formats: [{ id: 'songfile', extensions: ['song'], kind: 'Song', decode: (t: string) => ({ t }), encode: (v: { t: string }) => `S${v.t}` }] }] });
+    expect(await reg.decode('x', { format: 'song' })).toEqual({ t: 'x' });
+    expect(await reg.encode({ t: 'y' }, { format: 'song' })).toBe('Sy');
+    expect(await reg.decode('x', { format: 'songfile', to: 'Song' })).toEqual({ t: 'x' });
+  });
+
+  it('decodes a detected format whose id holds spec syntax', async () => {
+    const reg = createRegistry({ packs: [{ formats: [{ id: 'a;b', extensions: ['ab'], decode: (t: string) => ({ t }) }] }] });
+    expect(await reg.decode('x', { filename: 'f.ab' })).toEqual({ t: 'x' });
+  });
+
   it('prefers the name as written when two differ only in case', async () => {
     const reg = createRegistry({ packs: [{ formats: [{ id: 'Song', extensions: ['s'], kind: 'song', decode: (t: string) => ({ t }) }] }] });
     expect(await reg.decode('x', { filename: 'a.s', to: 'song' })).toEqual({ t: 'x' });
@@ -303,6 +315,15 @@ describe('a direction ruled out keeps the rest of the codec', () => {
     await expect(reg.decode('a: 1', { format: 'json-out' })).rejects.toMatchObject({ code: 'NO_ROUTE' });
   });
 
+  it('can be allowed again, and counts for a definition with its own functions', async () => {
+    const reg = createRegistry({ packs: [{ formats: [{ id: 'json', encodes: false }, { id: 'csv', encodes: false }] }] });
+    reg.register({ formats: [{ id: 'json', encodes: true }, { id: 'csv', encodes: true }] });
+    expect(await reg.encode([1], { format: 'json;indent=0' })).toBe('[1]');
+    expect(await reg.encode([{ a: 1 }], { format: 'csv' })).toBe('a\n1\n');
+    reg.register({ formats: [{ id: 'ro', decode: (t: string) => t, encode: (v: string) => v, encodes: false }] });
+    await expect(reg.encode('x', { format: 'ro' })).rejects.toMatchObject({ code: 'NO_ROUTE' });
+  });
+
   it('a new codec still replaces the old one as a whole', async () => {
     const reg = createRegistry({ packs: [{ formats: [{ id: 'csv', decode: () => 'mine' }] }] });
     expect(await reg.decode('a\n', { format: 'csv' })).toBe('mine');
@@ -324,6 +345,15 @@ describe('encode starts where decode ends', () => {
     expect(song).toEqual({ notes: ['C', 'D'] });
     expect(await reg.encode(song, { format: 'zipped' })).toBe('ZC D');
     expect(await reg.encode('C D', { format: 'zipped', from: 'score' })).toBe('ZC D');
+  });
+
+  it('takes the container\'s own kind when nothing leads back from where decode ends', async () => {
+    const box = (id: string, kind: string) => ({ id, kind, decode: (t: string) => t, encode: (t: string) => `${id}(${t})` });
+    const reg = createRegistry({
+      packs: [{ formats: [box('zipped', 'score'), { id: 'score', kind: 'song', decode: (t: string) => ({ t }) }, box('ying', 'yang'), box('yang', 'ying')] }],
+    });
+    expect(await reg.encode('C D', { format: 'zipped' })).toBe('zipped(C D)');
+    expect(await reg.encode('v', { format: 'ying' })).toBe('ying(v)');
   });
 });
 
@@ -353,7 +383,10 @@ describe('text codec params and CSV edges', () => {
     expect(await encode(rows, { format: 'csv;columns="b,a"' })).toBe('b,a\n2,1\n');
     expect(await encode(rows, { format: { id: 'tsv', columns: '"c,d",a' } })).toBe('c,d\ta\n3\t1\n');
     expect(await encode(rows, { format: { id: 'csv', columns: ['b'] } })).toBe('b\n2\n');
-    for (const columns of ['', true, 3]) await expect(encode(rows, { format: { id: 'csv', columns } })).rejects.toMatchObject({ code: 'BAD_INPUT' });
+    expect(await encode(rows, { format: { id: 'csv', columns: ' b , a ' } })).toBe('b,a\n2,1\n');
+    expect(await encode([{ ' a': 1 }], { format: { id: 'csv', columns: '" a"' } })).toBe(' a\n1\n');
+    expect(await encode([{ a: 1 }], { format: { id: 'csv', columns: null } })).toBe('a\n1\n');
+    for (const columns of ['', 'a\nb', true, 3]) await expect(encode(rows, { format: { id: 'csv', columns } })).rejects.toMatchObject({ code: 'BAD_INPUT' });
   });
 
   it('refuses a column name used twice, unless strict=false or nothing is lost', async () => {
@@ -362,5 +395,12 @@ describe('text codec params and CSV edges', () => {
     expect(await decode('a,b,a\n1,2,3\n', { format: 'csv;header=false' })).toEqual([['a', 'b', 'a'], ['1', '2', '3']]);
     expect(await decode('a,,\n1,,\n', { format: 'csv' })).toEqual([{ a: '1', '': '' }]); // trailing delimiters are not data
     await expect(decode('a,,\n1,x,\n', { format: 'csv' })).rejects.toMatchObject({ code: 'BAD_INPUT' });
+    expect(await decode('a, , \n1,,\n', { format: 'csv' })).toEqual([{ a: '1', ' ': '' }]);
+  });
+
+  it('says so for a detected file too, rather than reading it as a weaker format', async () => {
+    const tsv = 'Name, first\tDate\tDate\nDoe, J\t1\t2\nRoe, K\t3\t4\n';
+    await expect(decode(tsv)).rejects.toThrow(/more than one column "Date"/);
+    await expect(decode('- a,b,b\n- 1,2,3\n')).rejects.toThrow(/more than one column "b"/);
   });
 });

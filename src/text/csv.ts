@@ -9,7 +9,7 @@
  * comma-separated text; default every key in order of first appearance). Values are decoded as
  * strings; objects are encoded as JSON.
  */
-import { FormatcastError } from '../errors.js';
+import { asFinal, FormatcastError } from '../errors.js';
 import type { Params } from '../types.js';
 
 const _NO_HEADER = new Set<unknown>([false, 'false', 'absent', '0', 0]);
@@ -70,11 +70,12 @@ export function parseRows(text: string, { delimiter = ',', quote = '"', strict =
   return rows;
 }
 
-/** The `columns` param: a list, or (from a spec string) one comma-separated row, where a name may be quoted. */
+/** The `columns` param: a list, or (from a spec string) one comma-separated row, where a name may be quoted. Spaces around the commas do not count. */
 function _columns(columns: unknown): string[] | undefined {
-  if (columns === undefined) return undefined;
-  const names = typeof columns === 'string' ? parseRows(columns)[0] : columns;
-  if (!Array.isArray(names)) throw new FormatcastError('BAD_INPUT', `csv: columns must be a list of names or comma-separated text, got ${JSON.stringify(columns)}`);
+  if (columns === undefined || columns === null) return undefined;
+  const rows = typeof columns === 'string' ? parseRows(columns.trim().replace(/("(?:[^"]|"")*")|[ \t]*,[ \t]*/g, (_, quoted?: string) => quoted ?? ',')) : [columns];
+  const names = rows[0];
+  if (rows.length !== 1 || !Array.isArray(names)) throw new FormatcastError('BAD_INPUT', `csv: columns must be a list of names or comma-separated text, got ${JSON.stringify(columns)}`);
   return names;
 }
 
@@ -84,12 +85,12 @@ export function decode(text: string, p: Params): string[][] | Record<string, str
   if (!o.header) return rows;
   const [names = [], ...body] = rows;
   // Only the last of two columns with one name is kept. Unnamed ones (trailing delimiters) matter only if they hold something.
-  const dropped = names.findIndex((n, j) => names.lastIndexOf(n) !== j && (n !== '' || body.some((r) => (r[j] ?? '') !== '')));
+  const dropped = names.findIndex((n, j) => names.lastIndexOf(n) !== j && (n.trim() !== '' || body.some((r) => (r[j] ?? '') !== '')));
   if (o.strict && dropped >= 0)
-    throw new FormatcastError(
+    throw asFinal(new FormatcastError(
       'BAD_INPUT',
       `csv: the header names more than one column ${JSON.stringify(names[dropped])} (pass strict=false to keep the last one, or header=false for rows as arrays)`,
-    );
+    ));
   return body.map((r, k) => {
     if (o.strict && r.slice(names.length).some((v) => v !== ''))
       throw new FormatcastError('BAD_INPUT', `csv: row ${k + 2} has ${r.length} fields but the header has ${names.length} (pass strict=false to drop the extra ones)`);
